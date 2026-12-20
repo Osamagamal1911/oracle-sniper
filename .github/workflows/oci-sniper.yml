@@ -8,8 +8,8 @@ name: OCI A1 Sniper
 on:
   # Prepared but NOT hunting yet. After adding all secrets and disabling any
   # other hunter, uncomment the two schedule lines below to start hunting.
-  # schedule:
-  #   - cron: "7,22,37,52 * * * *"
+  schedule:
+  - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
 
 permissions:
