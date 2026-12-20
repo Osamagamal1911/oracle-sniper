@@ -337,6 +337,10 @@ def run():
                     log(f"#{attempt} rate limited (429) - backing off")
                     wait = RETRY_INTERVAL * 3
                     break
+                if err.status >= 500:
+                    # Transient Oracle-side error (not a capacity message): retry, don't die.
+                    log(f"#{attempt} {size} in {ad}: Oracle server error ({err.status}) - will retry")
+                    break
                 if err.code == "LimitExceeded" or "limit" in (err.message or "").lower():
                     # Quota partly used elsewhere? A smaller size may still fit.
                     log(f"#{attempt} {size} in {ad}: service limit exceeded")
@@ -351,6 +355,10 @@ def run():
                         return
                     continue
                 raise
+            except oci.exceptions.RequestException as err:
+                # Network blip / timeout talking to OCI: retry instead of ending the run.
+                log(f"#{attempt} network error ({type(err).__name__}) - will retry")
+                break
 
             mask(inst.id)
             log(f"Launch accepted with {size} in {ad}! Waiting for RUNNING...")

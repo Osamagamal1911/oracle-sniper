@@ -3,8 +3,12 @@
 > **Frankfurt fork prepared for Osama:** rotates through all three
 > `eu-frankfurt-1` availability domains (one AD per minute), requests only
 > **2 OCPU / 12 GB**, uses a **100 GB** boot volume, and names the instance
-> `catcher`. The schedule is commented out in the workflow until the
-> secrets below are added; uncomment it only when ready to hunt.
+> `catcher`. The schedule is **enabled** in the workflow; add the secrets
+> below first, otherwise every scheduled run fails. To pause hunting, comment
+> out the `schedule:` lines in `.github/workflows/oci-sniper.yml`.
+>
+> **Without `SMTP_USER` / `SMTP_PASS` you get no success email** and the IP is
+> never logged (public repo), so set them or check the OCI console.
 >
 > Based on MuhammadAhmadRaza087/oracle_sniper.
 >
