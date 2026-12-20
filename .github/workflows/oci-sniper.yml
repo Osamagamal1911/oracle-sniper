@@ -61,7 +61,7 @@ jobs:
           # --- optional tuning (not secret, visible in logs) ---
           OCI_REGION: eu-frankfurt-1
           SHAPE: VM.Standard.A1.Flex
-          SHAPE_CONFIGS: "2:12,1:6"
+          SHAPE_CONFIGS: "2:12"
           BOOT_VOLUME_GB: "100"
           DISPLAY_NAME: catcher
           RUN_MINUTES: "350"
