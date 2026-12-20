@@ -8,8 +8,11 @@
 > **re-dispatches itself** if no instance was obtained, so hunting is
 > continuous and does not depend on GitHub's cron. The hourly cron is only
 > a backup trigger; runs queue behind the running hunt (one running, one
-> waiting). To stop the hunt, disable the workflow in the Actions tab or
-> cancel the running run (a manual cancel does not re-dispatch).
+> waiting). To stop the hunt completely: (1) disable the workflow in the
+> Actions tab first, so no new runs can be queued, then (2) cancel every
+> running and waiting run of "OCI A1 Sniper". Cancelling only the running
+> run is not enough, because a waiting run would start next. (A cancelled
+> run does not dispatch a new one by itself.)
 >
 >
 > Required secrets: `OCI_USER_OCID`, `OCI_TENANCY_OCID`,
@@ -122,7 +125,7 @@ Optional **Variables** (same page, *Variables* tab). These are not secret and ar
 [10:01:13] Region eu-frankfurt-1 | VM.Standard.A1.Flex | trying: 2 OCPU/12 GB | rotating 3 AD(s)
 [10:01:14] #1 2 OCPU/12 GB: out of capacity
 ```
-After that each run starts the next one itself (the hourly schedule is only a backup). To stop hunting, disable the workflow in the Actions tab or cancel the running run. When you get the Telegram success message, connect with:
+After that each run starts the next one itself (the hourly schedule is only a backup). To stop the hunt completely: (1) disable the workflow in the Actions tab first, so no new runs can be queued, then (2) cancel every running and waiting run of "OCI A1 Sniper". Cancelling only the running run is not enough, because a waiting run would start next. When you get the Telegram success message, connect with:
 ```bash
 ssh -i oci_ssh ubuntu@<PUBLIC_IP>
 ```
