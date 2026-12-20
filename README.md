@@ -1,6 +1,5 @@
 # OCI Free ARM Instance Sniper
 
-
 > **Osama Gamal's Frankfurt edition:** rotates through all three
 > `eu-frankfurt-1` availability domains (one AD per minute), requests only
 > **2 OCPU / 12 GB** (no smaller fallback), uses a **100 GB** boot volume, and
@@ -12,14 +11,15 @@
 > Required secrets: `OCI_USER_OCID`, `OCI_TENANCY_OCID`,
 > `OCI_FINGERPRINT`, `OCI_PRIVATE_KEY`, and `SSH_PUBLIC_KEY`.
 > Optional but recommended: `OCI_COMPARTMENT_OCID`, `OCI_SUBNET_OCID`,
-> `OCI_IMAGE_OCID`, `OCI_AVAILABILITY_DOMAINS` (comma-separated AD names),
-> `SMTP_USER`, `SMTP_PASS`, `EMAIL_TO`, and for Telegram alerts
-> `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` (create a bot with @BotFather,
-> message it once, then read your chat id from
-> `https://api.telegram.org/bot<token>/getUpdates`).
+> `OCI_IMAGE_OCID`, and `OCI_AVAILABILITY_DOMAINS` (comma-separated AD names).
 >
-> **Without email or Telegram secrets you get no success alert** and the IP
-> is never logged (public repo), so set at least one or check the OCI console.
+> **Telegram alerts are the only notification channel:** set
+> `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` (create a bot with @BotFather,
+> send it `/start`, then read your chat id from
+> `https://api.telegram.org/bot<token>/getUpdates` — look for `"chat":{"id":...}`).
+> You get a Telegram message when a run starts, when it finishes (with a
+> summary), and when it catches the instance. Without these secrets you get
+> no alert and the IP is never logged (public repo).
 >
 > **Run only one hunter at a time.** Disable the laptop/Lambda hunter before
 > enabling this workflow, because Oracle's rate limit is shared by the whole
@@ -33,12 +33,11 @@ is often unavailable in popular regions such as Mumbai, Hyderabad, Frankfurt or 
 failing with **"Out of host capacity"**.
 
 This project runs on **GitHub Actions** on a schedule, hunts for up to 350 minutes per
-run, retries the launch about once a minute, and as soon as Oracle has capacity it creates the instance and **emails you** the
-details. After success the workflow **disables itself**.
+run, retries the launch about once a minute, and as soon as Oracle has capacity it creates the instance and **sends you the details on Telegram**. After success the workflow **disables itself**.
 
 - Free: GitHub Actions minutes are unlimited for public repositories
 - No PC or server has to stay on
-- Safe in a public repo: no OCIDs, IPs, emails or keys are ever printed to the logs
+- Safe in a public repo: no OCIDs, IPs or keys are ever printed to the logs
 
 ---
 
@@ -48,7 +47,7 @@ details. After success the workflow **disables itself**.
 2. Auto-detects all availability domains, a public subnet and the latest Ubuntu 24.04 ARM image.
 3. Rotates one availability domain per attempt and tries `2 OCPU/12 GB` only.
 4. On "out of capacity" it waits 60 s and retries; on `429 TooManyRequests` it backs off 3x longer.
-5. On success it waits until the instance is `RUNNING`, sends the public IP and OCID **by email
+5. On success it waits until the instance is `RUNNING`, sends the public IP and OCID **by Telegram
    only**, and disables the workflow.
 
 ---
@@ -78,12 +77,11 @@ ssh-keygen -t rsa -b 4096 -f oci_ssh
 - Contents of `oci_ssh.pub` → secret `SSH_PUBLIC_KEY`
 - Keep `oci_ssh` (the private key) safe on your machine; you log in with it. **Never commit it.**
 
-### 5. Create an email app password (Gmail example)
-1. Turn on **2-Step Verification** for the Google account
-2. Create an app password at <https://myaccount.google.com/apppasswords>
-
-> Consider a separate email account just for these notifications. Any SMTP provider works;
-> set `SMTP_HOST` / `SMTP_PORT` accordingly (port 465 = SSL, anything else = STARTTLS).
+### 5. Create a Telegram bot
+1. Open **@BotFather** in Telegram → `/newbot` → copy the bot token
+2. Open your new bot and send it `/start` (required, or Telegram refuses delivery)
+3. Open `https://api.telegram.org/bot<TOKEN>/getUpdates` in a browser and copy
+   the number in `"chat":{"id":...}` — that is your chat ID
 
 ### 6. Add the GitHub secrets
 Repository → **Settings → Secrets and variables → Actions → New repository secret**
@@ -95,9 +93,8 @@ Repository → **Settings → Secrets and variables → Actions → New reposito
 | `OCI_FINGERPRINT` | `fingerprint` from the configuration preview | Yes |
 | `OCI_PRIVATE_KEY` | full contents of the downloaded `.pem`, including the BEGIN/END lines | Yes |
 | `SSH_PUBLIC_KEY` | contents of `oci_ssh.pub` | Yes |
-| `SMTP_USER` | sender email address | For email |
-| `SMTP_PASS` | app password | For email |
-| `EMAIL_TO` | recipient (defaults to `SMTP_USER`) | No |
+| `TELEGRAM_BOT_TOKEN` | token from @BotFather | For alerts |
+| `TELEGRAM_CHAT_ID` | your numeric chat ID | For alerts |
 | `OCI_KEY_PASSPHRASE` | only if your API key has a passphrase | No |
 | `OCI_COMPARTMENT_OCID` | defaults to the root compartment (tenancy) | No |
 | `OCI_SUBNET_OCID`, `OCI_IMAGE_OCID`, `OCI_AVAILABILITY_DOMAIN` | empty = auto-detect | No |
@@ -106,22 +103,22 @@ Optional **Variables** (same page, *Variables* tab). These are not secret and ar
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `OCI_REGION` | `ap-mumbai-1` | your home region, e.g. `ap-hyderabad-1`, `eu-frankfurt-1` |
+| `OCI_REGION` | `eu-frankfurt-1` | your home region |
 | `SHAPE` | `VM.Standard.A1.Flex` | instance shape; `VM.Standard.E2.1.Micro` (free AMD) is handy for a test run |
-| `SHAPE_CONFIGS` | `2:12,1:6` | `OCPU:RAM_GB` sizes, tried in order (Flex shapes only) |
+| `SHAPE_CONFIGS` | `2:12` | `OCPU:RAM_GB` size (Flex shapes only) |
 | `BOOT_VOLUME_GB` | `100` | boot disk size (Always Free total is 200 GB) |
-| `DISPLAY_NAME` | `free-arm-server` | instance name |
-| `RUN_MINUTES` | `25` | how long one run keeps retrying (keep below the workflow `timeout-minutes: 35`) |
+| `DISPLAY_NAME` | `catcher` | instance name |
+| `RUN_MINUTES` | `350` | how long one run keeps retrying (workflow `timeout-minutes: 360`, GitHub's 6-hour cap) |
 | `RETRY_INTERVAL_SECONDS` | `60` | delay between attempts (don't go lower) |
 
 ### 7. Run it
 **Actions → OCI A1 Sniper → Run workflow.** The log looks like this:
 ```
 [10:01:12] Using image: Canonical-Ubuntu-24.04-aarch64-...
-[10:01:13] Region ap-mumbai-1 | VM.Standard.A1.Flex | trying: 2 OCPU/12 GB, 1 OCPU/6 GB
+[10:01:13] Region eu-frankfurt-1 | VM.Standard.A1.Flex | trying: 2 OCPU/12 GB | rotating 3 AD(s)
 [10:01:14] #1 2 OCPU/12 GB: out of capacity
 ```
-After that the schedule keeps it running. When you get the email, connect with:
+After that the schedule keeps it running. When you get the Telegram success message, connect with:
 ```bash
 ssh -i oci_ssh ubuntu@<PUBLIC_IP>
 ```
@@ -134,15 +131,13 @@ ssh -i oci_ssh ubuntu@<PUBLIC_IP>
 - **Never commit keys.** `.gitignore` already blocks `.pem`, `oci_ssh*`, `.oci/` and `.env`.
   Check `git status` before every commit.
 - **Actions logs of public repositories are public.** Every account-specific value is therefore
-  a *secret* (secrets are masked in logs; variables are not), and the script strips OCIDs, IPs,
-  emails, fingerprints, URLs and keys from every line it prints. Instance details go only to email.
+  a *secret* (secrets are masked in logs; variables are not), and the script strips OCIDs and IPs
+  from everything it prints.
 - **Forks never receive your secrets.** The workflow has no `pull_request` trigger, and scheduled
   workflows are disabled on forks by default.
-- **If something leaks:** delete the API key in the OCI Console and create a new one, revoke the
-  email app password, and update the GitHub secrets. Removing it from git history is not enough;
+- **If something leaks:** delete the API key in the OCI Console and create a new one, and revoke
+  the Telegram bot token with @BotFather. Removing it from git history is not enough;
   the credential itself must be revoked.
-- **Hide your personal email in commits:** GitHub → Settings → Emails → *Keep my email addresses
-  private*, then use your `@users.noreply.github.com` address in `git config user.email`.
 
 ---
 
@@ -151,8 +146,6 @@ ssh -i oci_ssh ubuntu@<PUBLIC_IP>
 - **Upgrading to Pay As You Go** is widely reported to make A1 capacity much easier to get. You are
   not charged while you stay within the Always Free limits (A1: 2 OCPU / 12 GB total since mid-2026; 200 GB block
   storage), but set up a **budget alert** (Billing → Budgets) just in case.
-- If you only got a smaller size such as `1:6`, you can create a second instance with the remaining
-  free quota: change `DISPLAY_NAME` and re-enable the workflow.
 - GitHub disables scheduled workflows after 60 days without repository activity. Re-enable it from
   the Actions tab if needed.
 - To run again later: **Actions → OCI A1 Sniper → Enable workflow**.

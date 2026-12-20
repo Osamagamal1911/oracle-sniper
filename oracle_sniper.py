@@ -2,12 +2,12 @@
 OCI Always Free A1 "sniper".
 
 Keeps trying to launch a VM.Standard.A1.Flex instance until Oracle has capacity,
-then emails you the details. Designed to run from GitHub Actions on a cron, but
+then sends you the details on Telegram. Designed to run from GitHub Actions on a cron, but
 works the same on any Linux box.
 
 SAFE FOR PUBLIC REPOS: GitHub Actions logs of a public repo are public, so this
 script never prints OCIDs, IPs, emails or names of your resources. Everything
-it logs goes through redact(), and the sensitive details are sent only by email.
+it logs goes through redact(), and the sensitive details are sent only by Telegram.
 
 All configuration comes from environment variables (see README.md).
 """
@@ -18,11 +18,9 @@ import re
 import urllib.error
 import urllib.request
 import uuid
-import smtplib
 import sys
 import time
 from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
 
 import oci
 
@@ -139,11 +137,6 @@ RETRY_INTERVAL = int(env("RETRY_INTERVAL_SECONDS", "60"))
 # one run hunts for ~5h50m and the schedule only has to fire occasionally.
 RUN_MINUTES = float(env("RUN_MINUTES", "350"))
 
-SMTP_HOST = env("SMTP_HOST", "smtp.gmail.com")
-SMTP_PORT = int(env("SMTP_PORT", "465"))
-SMTP_USER = env("SMTP_USER")
-SMTP_PASS = env("SMTP_PASS")
-EMAIL_TO = env("EMAIL_TO", SMTP_USER)
 TELEGRAM_BOT_TOKEN = env("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = env("TELEGRAM_CHAT_ID")
 
@@ -159,30 +152,6 @@ def set_github_output(key, value):
     if path:
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(f"{key}={value}\n")
-
-
-def send_email(subject, body):
-    if not (SMTP_USER and SMTP_PASS and EMAIL_TO):
-        log("Email not configured (SMTP_USER / SMTP_PASS / EMAIL_TO) - skipping email.")
-        return
-    msg = EmailMessage()
-    msg["Subject"] = subject
-    msg["From"] = SMTP_USER
-    msg["To"] = EMAIL_TO
-    msg.set_content(body)
-    try:
-        if SMTP_PORT == 465:
-            with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=30) as s:
-                s.login(SMTP_USER, SMTP_PASS)
-                s.send_message(msg)
-        else:
-            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30) as s:
-                s.starttls()
-                s.login(SMTP_USER, SMTP_PASS)
-                s.send_message(msg)
-        log("Email sent.")
-    except Exception as exc:  # never let email failure hide a created instance
-        log(f"Email failed: {type(exc).__name__}: {exc}")
 
 
 def send_telegram(text):
@@ -209,7 +178,6 @@ def send_telegram(text):
 
 
 def notify(subject, body):
-    send_email(subject, body)
     send_telegram(f"{subject}\n\n{body}")
 
 
@@ -468,7 +436,7 @@ def run():
         ip = public_ip_of(compute, network, inst.id)
         mask(ip)
         ip_text = ip or "(not assigned yet - check the console)"
-        log(f"SUCCESS: instance is {state}. Details sent by email/Telegram (not logged).")
+        log(f"SUCCESS: instance is {state}. Details sent by Telegram (not logged).")
         notify(
             "🎉 نجح الصيد! السيرفر اتعمل",
             f"Your Oracle Cloud instance is ready.\n\n"
