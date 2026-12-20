@@ -1,13 +1,14 @@
 # OCI Free ARM Instance Sniper
 
-> **Frankfurt fork prepared for Osama:** rotates through all three
+**Created and maintained by [Osama Gamal](https://github.com/Osamagamal1911)** — Frankfurt edition with 350-minute hunts, 3-AD rotation, duplicate guard, and Telegram alerts.
+
+> **Osama Gamal's Frankfurt edition:** rotates through all three
 > `eu-frankfurt-1` availability domains (one AD per minute), requests only
 > **2 OCPU / 12 GB** (no smaller fallback), uses a **100 GB** boot volume, and
 > names the instance `catcher`. Each run hunts for **350 minutes** (GitHub's
 > job cap is 6 hours), so the schedule only has to fire occasionally; the
 > next scheduled run queues behind a running one and starts when it ends.
 >
-> Based on MuhammadAhmadRaza087/oracle_sniper.
 >
 > Required secrets: `OCI_USER_OCID`, `OCI_TENANCY_OCID`,
 > `OCI_FINGERPRINT`, `OCI_PRIVATE_KEY`, and `SSH_PUBLIC_KEY`.
@@ -186,3 +187,9 @@ Subscribe for more tutorials on cloud computing, AI development tools, automatio
 ## Disclaimer
 This project only uses Oracle's official API. You are responsible for complying with the Oracle
 Cloud and GitHub terms of service for your own accounts.
+
+---
+
+## Author
+
+**Osama Gamal** ([@Osamagamal1911](https://github.com/Osamagamal1911)) — design, Frankfurt adaptation, long-run hunting, and Telegram notifications.

@@ -20,6 +20,7 @@ import uuid
 import smtplib
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
 import oci
@@ -203,6 +204,27 @@ def notify(subject, body):
     send_telegram(f"{subject}\n\n{body}")
 
 
+# Run statistics for the start/finish/success Telegram alerts.
+STATS = {"attempts": 0, "capacity": 0, "rate_limited": 0,
+         "server_errors": 0, "network_errors": 0, "started": None}
+
+
+def cairo_now():
+    return datetime.now(timezone(timedelta(hours=2))).strftime("%Y-%m-%d %H:%M")
+
+
+def summary_text(result):
+    mins = (time.time() - STATS["started"]) / 60 if STATS["started"] else 0
+    return (f"{result}\n"
+            f"المحاولات: {STATS['attempts']}\n"
+            f"مفيش سعة (out of capacity): {STATS['capacity']}\n"
+            f"Rate limit (429): {STATS['rate_limited']}\n"
+            f"أخطاء سيرفر Oracle: {STATS['server_errors']}\n"
+            f"أخطاء شبكة: {STATS['network_errors']}\n"
+            f"المدة: {mins:.0f} دقيقة\n"
+            f"الوقت (القاهرة): {cairo_now()}")
+
+
 def is_capacity_error(err):
     return "capacity" in f"{err.code} {err.message}".lower()
 
@@ -313,12 +335,21 @@ def wait_until_running(compute, instance_id, timeout=600):
 
 
 def run():
+    STATS["started"] = time.time()
+    send_telegram(
+        "🚀 بدأت run صيد Oracle\n"
+        f"الهدف: {SHAPE} 2 OCPU / 12 GB في {OCI_CONFIG['region']}\n"
+        f"أقصى مدة: {RUN_MINUTES:.0f} دقيقة، محاولة كل {RETRY_INTERVAL} ثانية\n"
+        f"الوقت (القاهرة): {cairo_now()}")
     identity = oci.identity.IdentityClient(OCI_CONFIG)
     compute = oci.core.ComputeClient(OCI_CONFIG)
     network = oci.core.VirtualNetworkClient(OCI_CONFIG)
 
     if find_existing_instance(compute):
         log("Instance already exists. Nothing to do.")
+        notify("ℹ️ السيرفر موجود أصلًا",
+               summary_text(f"فيه سيرفر اسمه {DISPLAY_NAME} موجود في "
+                            f"{OCI_CONFIG['region']}، فالصيد وقف. شوف الـ IP من لوحة Oracle."))
         set_github_output("done", "true")
         return
 
@@ -334,8 +365,10 @@ def run():
     while True:
         if attempt and time.time() >= deadline:
             log(f"No capacity this run ({attempt} attempt(s)). Next scheduled run will retry.")
+            send_telegram(summary_text("🏁 خلصت الـ run من غير ما تمسك سيرفر. الـ run الجاية هتكمل صيد."))
             return
         attempt += 1
+        STATS['attempts'] = attempt
         # A launch whose response was lost to a network error may still have
         # created the instance; never create a second one.
         if attempt > 1 and find_existing_instance(compute):
@@ -372,11 +405,14 @@ def run():
             ).data
         except oci.exceptions.ServiceError as err:
             if is_capacity_error(err):
+                STATS["capacity"] += 1
                 log(f"#{attempt} {size} in {ad}: out of capacity")
             elif err.status == 429:
+                STATS["rate_limited"] += 1
                 log(f"#{attempt} rate limited (429) - backing off")
                 wait = RETRY_INTERVAL * 3
             elif err.status >= 500:
+                STATS["server_errors"] += 1
                 # Transient Oracle-side error (not a capacity message): retry, don't die.
                 log(f"#{attempt} {size} in {ad}: Oracle server error ({err.status}) - will retry")
             elif err.code == "LimitExceeded" or "limit" in (err.message or "").lower():
@@ -395,6 +431,7 @@ def run():
                 raise
             if time.time() + wait > deadline:
                 log(f"No capacity this run ({attempt} attempt(s)). Next scheduled run will retry.")
+                send_telegram(summary_text("🏁 خلصت الـ run من غير ما تمسك سيرفر. الـ run الجاية هتكمل صيد."))
                 return
             time.sleep(wait)
             continue
@@ -402,9 +439,11 @@ def run():
             # Network blip / timeout talking to OCI: retry instead of ending the run.
             # The existing-instance check at the top of the next attempt covers
             # the case where this launch actually went through.
+            STATS["network_errors"] += 1
             log(f"#{attempt} network error ({type(err).__name__}) - will retry")
             if time.time() + wait > deadline:
                 log(f"No capacity this run ({attempt} attempt(s)). Next scheduled run will retry.")
+                send_telegram(summary_text("🏁 خلصت الـ run من غير ما تمسك سيرفر. الـ run الجاية هتكمل صيد."))
                 return
             time.sleep(wait)
             continue
@@ -422,7 +461,7 @@ def run():
         ip_text = ip or "(not assigned yet - check the console)"
         log(f"SUCCESS: instance is {state}. Details sent by email/Telegram (not logged).")
         notify(
-            "OCI instance created",
+            "🎉 نجح الصيد! السيرفر اتعمل",
             f"Your Oracle Cloud instance is ready.\n\n"
             f"Name:      {DISPLAY_NAME}\n"
             f"Shape:     {SHAPE} ({size} RAM)\n"
@@ -432,7 +471,8 @@ def run():
             f"OCID:      {inst.id}\n\n"
             f"Connect:   ssh -i <your-private-key> ubuntu@{ip_text}\n"
             f"(Oracle Linux images use the user 'opc' instead of 'ubuntu'.)\n"
-            f"The GitHub workflow will now disable itself.\n",
+            f"The GitHub workflow will now disable itself.\n\n"
+            + summary_text("ملخص الـ run:"),
         )
         set_github_output("done", "true")
         return
@@ -446,11 +486,13 @@ def main():
         hint = ""
         if err.status in (401, 404):
             hint = " (check OCI_USER_OCID / OCI_TENANCY_OCID / OCI_FINGERPRINT / OCI_PRIVATE_KEY and policies)"
+        send_telegram(summary_text(f"❌ الـ run وقفت بخطأ Oracle: HTTP {err.status} {err.code}"))
         fail(describe_error(err) + hint)
     except oci.exceptions.InvalidConfig as err:
         fields = err.args[0] if err.args and isinstance(err.args[0], dict) else {}
         fail(f"Invalid OCI config, check these secrets: {', '.join(fields) or 'unknown'}")
     except Exception as err:
+        send_telegram(summary_text(f"❌ الـ run وقفت بخطأ: {type(err).__name__}"))
         fail(f"{type(err).__name__}: {err}")
 
 
