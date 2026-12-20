@@ -6,12 +6,14 @@ name: OCI A1 Sniper
 #  - the script redacts OCIDs / IPs / emails from everything it prints
 
 on:
-  # Hunting is ENABLED: runs at :07/:22/:37/:52 each hour. Each run hunts
-  # for up to 350 minutes; schedule slots queue behind a running hunt.
+  # Hunting is ENABLED: a new run is scheduled every hour (at :07).
+    # Runs queue behind the running hunt (concurrency group,
+  # cancel-in-progress: false), so hunting is effectively permanent.
+  # Each run hunts up to 350 minutes.
   # To pause, comment out the two schedule lines below (or disable the
   # workflow in the Actions tab).
   schedule:
-    - cron: "7,22,37,52 * * * *"
+    - cron: "7 * * * *"
   workflow_dispatch:
 
 permissions:
