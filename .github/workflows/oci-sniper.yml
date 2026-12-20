@@ -6,19 +6,21 @@ name: OCI A1 Sniper
 #  - the script redacts OCIDs / IPs / emails from everything it prints
 
 on:
-  # Hunting is ENABLED: a new run is scheduled every hour (at :07).
-    # Runs queue behind the running hunt (concurrency group,
-  # cancel-in-progress: false), so hunting is effectively permanent.
-  # Each run hunts up to 350 minutes.
-  # To pause, comment out the two schedule lines below (or disable the
-  # workflow in the Actions tab).
+  # Hunting is ENABLED and self-chaining: each run hunts up to 330 minutes
+  # and, if no instance was obtained, dispatches the next run itself (final
+  # step below), so hunting is continuous and does not depend on cron.
+  # The hourly cron is only a backup trigger in case the chain ever breaks.
+  # Runs queue behind the running hunt (concurrency group,
+  # cancel-in-progress: false): one running, one waiting.
+  # To stop the hunt: disable this workflow in the Actions tab, or cancel
+  # the running run (a manual cancel does not re-dispatch).
   schedule:
     - cron: "7 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
-  actions: write # lets the job disable this workflow after success
+  actions: write # lets the job disable this workflow after success and dispatch the next run
 
 concurrency:
   group: oci-sniper
@@ -63,7 +65,7 @@ jobs:
           SHAPE_CONFIGS: "2:12"
           BOOT_VOLUME_GB: "100"
           DISPLAY_NAME: catcher
-          RUN_MINUTES: "350"
+          RUN_MINUTES: "330"
           RETRY_INTERVAL_SECONDS: "60"
         run: python oracle_sniper.py
 
@@ -72,3 +74,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable oci-sniper.yml --repo "${{ github.repository }}"
+
+      - name: Start next hunt run (instance not obtained)
+        if: ${{ !cancelled() && steps.snipe.outputs.done != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ steps.snipe.outcome }}" = "failure" ]; then
+            echo "Snipe step failed; waiting 600s before dispatching the next run."
+            sleep 600
+          fi
+          gh workflow run oci-sniper.yml --repo "${{ github.repository }}"
