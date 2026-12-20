@@ -1,14 +1,12 @@
 # OCI Free ARM Instance Sniper
 
 > **Frankfurt fork prepared for Osama:** rotates through all three
-> `eu-frankfurt-1` availability domains (one AD per minute), requests only
-> **2 OCPU / 12 GB**, uses a **100 GB** boot volume, and names the instance
-> `catcher`. The schedule is **enabled** in the workflow; add the secrets
-> below first, otherwise every scheduled run fails. To pause hunting, comment
-> out the `schedule:` lines in `.github/workflows/oci-sniper.yml`.
->
-> **Without `SMTP_USER` / `SMTP_PASS` you get no success email** and the IP is
-> never logged (public repo), so set them or check the OCI console.
+> `eu-frankfurt-1` availability domains (one AD per minute), alternates
+> **2 OCPU / 12 GB** and **1 OCPU / 6 GB** (the smaller size may fit first;
+> resize it up later in the OCI console), uses a **100 GB** boot volume, and
+> names the instance `catcher`. Each run hunts for **350 minutes** (GitHub's
+> job cap is 6 hours), so the schedule only has to fire occasionally; the
+> next scheduled run queues behind a running one and starts when it ends.
 >
 > Based on MuhammadAhmadRaza087/oracle_sniper.
 >
@@ -16,22 +14,27 @@
 > `OCI_FINGERPRINT`, `OCI_PRIVATE_KEY`, and `SSH_PUBLIC_KEY`.
 > Optional but recommended: `OCI_COMPARTMENT_OCID`, `OCI_SUBNET_OCID`,
 > `OCI_IMAGE_OCID`, `OCI_AVAILABILITY_DOMAINS` (comma-separated AD names),
-> `SMTP_USER`, `SMTP_PASS`, and `EMAIL_TO`.
+> `SMTP_USER`, `SMTP_PASS`, `EMAIL_TO`, and for Telegram alerts
+> `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` (create a bot with @BotFather,
+> message it once, then read your chat id from
+> `https://api.telegram.org/bot<token>/getUpdates`).
 >
-> `oci-sniper.workflow.yml` is the workflow content to copy to
-> `.github/workflows/oci-sniper.yml`; `secrets.dummy.env` lists every secret
-> name with dummy values to override in GitHub Actions secrets.
+> **Without email or Telegram secrets you get no success alert** and the IP
+> is never logged (public repo), so set at least one or check the OCI console.
 >
 > **Run only one hunter at a time.** Disable the laptop/Lambda hunter before
 > enabling this workflow, because Oracle's rate limit is shared by the whole
 > tenancy and two hunters can also race to create duplicate instances.
+>
+> Note: GitHub can delay or drop scheduled runs under load, and it disables
+> schedules in public repos after 60 days without repository activity.
 
 Oracle Cloud's **Always Free ARM instance** (`VM.Standard.A1.Flex`, up to 2 OCPU / 12 GB RAM)
 is often unavailable in popular regions such as Mumbai, Hyderabad, Frankfurt or Ashburn,
 failing with **"Out of host capacity"**.
 
-This project runs on **GitHub Actions** every 15 minutes, retries the launch about once a
-minute, and as soon as Oracle has capacity it creates the instance and **emails you** the
+This project runs on **GitHub Actions** on a schedule, hunts for up to 350 minutes per
+run, retries the launch about once a minute, and as soon as Oracle has capacity it creates the instance and **emails you** the
 details. After success the workflow **disables itself**.
 
 - Free: GitHub Actions minutes are unlimited for public repositories
@@ -44,7 +47,7 @@ details. After success the workflow **disables itself**.
 
 1. Checks whether an instance with the same name already exists (if so, it stops).
 2. Auto-detects all availability domains, a public subnet and the latest Ubuntu 24.04 ARM image.
-3. Rotates one availability domain per attempt and tries `2 OCPU/12 GB` only.
+3. Rotates one availability domain per attempt, alternating `2 OCPU/12 GB` and `1 OCPU/6 GB`.
 4. On "out of capacity" it waits 60 s and retries; on `429 TooManyRequests` it backs off 3x longer.
 5. On success it waits until the instance is `RUNNING`, sends the public IP and OCID **by email
    only**, and disables the workflow.
