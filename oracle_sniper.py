@@ -15,6 +15,7 @@ All configuration comes from environment variables (see README.md).
 import json
 import os
 import re
+import urllib.error
 import urllib.request
 import uuid
 import smtplib
@@ -195,6 +196,14 @@ def send_telegram(text):
         )
         urllib.request.urlopen(req, timeout=30).read()
         log("Telegram alert sent.")
+    except urllib.error.HTTPError as exc:
+        # Telegram's error body says why (bad token / chat not found / bot
+        # blocked) and never contains the token itself.
+        try:
+            detail = json.loads(exc.read().decode()).get("description", "")
+        except Exception:
+            detail = ""
+        log(f"Telegram alert failed: HTTP {exc.code} {detail}")
     except Exception as exc:  # never let alerting hide a created instance
         log(f"Telegram alert failed: {type(exc).__name__}")
 
