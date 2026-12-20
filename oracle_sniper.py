@@ -133,9 +133,12 @@ OS_NAME = env("OS_NAME", "Canonical Ubuntu")
 OS_VERSION = env("OS_VERSION", "24.04")
 
 RETRY_INTERVAL = int(env("RETRY_INTERVAL_SECONDS", "60"))
-# GitHub-hosted jobs are capped at 6 hours; 350 min uses almost all of it, so
-# one run hunts for ~5h50m and the schedule only has to fire occasionally.
-RUN_MINUTES = float(env("RUN_MINUTES", "350"))
+# GitHub-hosted jobs are capped at 6 hours (timeout-minutes: 360). Hunting
+# for 330 min leaves margin for setup, wait_until_running (up to 10 min) and
+# the Telegram/disable steps, so a late success still completes cleanly.
+# The workflow re-dispatches itself when no instance was obtained, so the
+# hunt is continuous and does not depend on the cron schedule.
+RUN_MINUTES = float(env("RUN_MINUTES", "330"))
 
 TELEGRAM_BOT_TOKEN = env("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = env("TELEGRAM_CHAT_ID")
@@ -213,6 +216,27 @@ def find_existing_instance(compute):
     for inst in instances:
         if inst.lifecycle_state not in ("TERMINATED", "TERMINATING"):
             return inst
+    return None
+
+
+def find_existing_instance_checked(compute, attempts=1):
+    """find_existing_instance that survives transient OCI errors.
+
+    A 429/5xx/network error is treated as "unknown" (returns None) after
+    `attempts` tries, instead of ending the whole run. Auth and other
+    errors still raise, exactly as before.
+    """
+    for i in range(attempts):
+        try:
+            return find_existing_instance(compute)
+        except oci.exceptions.ServiceError as err:
+            if err.status != 429 and err.status < 500:
+                raise
+            log(f"Existing-instance check failed (HTTP {err.status} {err.code}) - treating as unknown.")
+        except oci.exceptions.RequestException as err:
+            log(f"Existing-instance check failed ({type(err).__name__}) - treating as unknown.")
+        if i + 1 < attempts:
+            time.sleep(10 * (i + 1))
     return None
 
 
@@ -296,6 +320,12 @@ def public_ip_of(compute, network, instance_id):
 
 
 def wait_until_running(compute, instance_id, timeout=600):
+    # Never run past the job's remaining time: cap the wait so it ends by
+    # start + RUN_MINUTES + 20 min, leaving room for the Telegram alert and
+    # the workflow-disable step inside the 360-minute job timeout.
+    if STATS["started"]:
+        remaining = STATS["started"] + (RUN_MINUTES + 20) * 60 - time.time()
+        timeout = max(30, min(timeout, remaining))
     end = time.time() + timeout
     state = None
     while time.time() < end:
@@ -322,7 +352,7 @@ def run():
     compute = oci.core.ComputeClient(OCI_CONFIG)
     network = oci.core.VirtualNetworkClient(OCI_CONFIG)
 
-    if find_existing_instance(compute):
+    if find_existing_instance_checked(compute, attempts=3):
         log("Instance already exists. Nothing to do.")
         notify("ℹ️ Instance already exists",
                summary_text(f"An instance named {DISPLAY_NAME} already exists in "
@@ -348,7 +378,7 @@ def run():
         STATS['attempts'] = attempt
         # A launch whose response was lost to a network error may still have
         # created the instance; never create a second one.
-        if attempt > 1 and find_existing_instance(compute):
+        if attempt > 1 and find_existing_instance_checked(compute):
             log("Instance already exists. Nothing to do.")
             notify("OCI instance already exists",
                    f"An instance named {DISPLAY_NAME} already exists in "

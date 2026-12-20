@@ -3,9 +3,13 @@
 > **Frankfurt edition:** rotates through all three
 > `eu-frankfurt-1` availability domains (one AD per minute), requests only
 > **2 OCPU / 12 GB** (no smaller fallback), uses a **100 GB** boot volume, and
-> names the instance `catcher`. Each run hunts for **350 minutes** (GitHub's
-> job cap is 6 hours), so the schedule only has to fire occasionally; the
-> next scheduled run queues behind a running one and starts when it ends.
+> names the instance `catcher`. Each run hunts for **330 minutes** (GitHub's
+> job cap is 6 hours, leaving margin for setup and a late success), then
+> **re-dispatches itself** if no instance was obtained, so hunting is
+> continuous and does not depend on GitHub's cron. The hourly cron is only
+> a backup trigger; runs queue behind the running hunt (one running, one
+> waiting). To stop the hunt, disable the workflow in the Actions tab or
+> cancel the running run (a manual cancel does not re-dispatch).
 >
 >
 > Required secrets: `OCI_USER_OCID`, `OCI_TENANCY_OCID`,
@@ -32,8 +36,8 @@ Oracle Cloud's **Always Free ARM instance** (`VM.Standard.A1.Flex`, up to 2 OCPU
 is often unavailable in popular regions such as Mumbai, Hyderabad, Frankfurt or Ashburn,
 failing with **"Out of host capacity"**.
 
-This project runs on **GitHub Actions** on a schedule, hunts for up to 350 minutes per
-run, retries the launch about once a minute, and as soon as Oracle has capacity it creates the instance and **sends you the details on Telegram**. After success the workflow **disables itself**.
+This project runs on **GitHub Actions** on a schedule, hunts for up to 330 minutes per
+run and then starts the next run itself, retries the launch about once a minute, and as soon as Oracle has capacity it creates the instance and **sends you the details on Telegram**. After success the workflow **disables itself**.
 
 - Free: GitHub Actions minutes are unlimited for public repositories
 - No PC or server has to stay on
@@ -108,7 +112,7 @@ Optional **Variables** (same page, *Variables* tab). These are not secret and ar
 | `SHAPE_CONFIGS` | `2:12` | `OCPU:RAM_GB` size (Flex shapes only) |
 | `BOOT_VOLUME_GB` | `100` | boot disk size (Always Free total is 200 GB) |
 | `DISPLAY_NAME` | `catcher` | instance name |
-| `RUN_MINUTES` | `350` | how long one run keeps retrying (workflow `timeout-minutes: 360`, GitHub's 6-hour cap) |
+| `RUN_MINUTES` | `330` | how long one run keeps retrying (workflow `timeout-minutes: 360`, GitHub's 6-hour cap) |
 | `RETRY_INTERVAL_SECONDS` | `60` | delay between attempts (don't go lower) |
 
 ### 7. Run it
@@ -118,7 +122,7 @@ Optional **Variables** (same page, *Variables* tab). These are not secret and ar
 [10:01:13] Region eu-frankfurt-1 | VM.Standard.A1.Flex | trying: 2 OCPU/12 GB | rotating 3 AD(s)
 [10:01:14] #1 2 OCPU/12 GB: out of capacity
 ```
-After that the schedule keeps it running. When you get the Telegram success message, connect with:
+After that each run starts the next one itself (the hourly schedule is only a backup). To stop hunting, disable the workflow in the Actions tab or cancel the running run. When you get the Telegram success message, connect with:
 ```bash
 ssh -i oci_ssh ubuntu@<PUBLIC_IP>
 ```
