@@ -1,6 +1,6 @@
 # OCI Free ARM Instance Sniper
 
-> **Osama Gamal's Frankfurt edition:** rotates through all three
+> **Frankfurt edition:** rotates through all three
 > `eu-frankfurt-1` availability domains (one AD per minute), requests only
 > **2 OCPU / 12 GB** (no smaller fallback), uses a **100 GB** boot volume, and
 > names the instance `catcher`. Each run hunts for **350 minutes** (GitHub's
@@ -165,18 +165,4 @@ export SSH_PUBLIC_KEY="$(cat oci_ssh.pub)"
 RUN_MINUTES=100000 python oracle_sniper.py
 ```
 ---
-
-## About the Creator
-
-Built and maintained by **[GhostDevExplains](https://www.youtube.com/@ghostdevexplains)**.
-
-Subscribe for more tutorials on cloud computing, AI development tools, automation, and developer resources.
-
-**YouTube:** https://www.youtube.com/@ghostdevexplains
-**Website:** https://www.ghostdevexplains.com
----
-
-## Disclaimer
-This project only uses Oracle's official API. You are responsible for complying with the Oracle
-Cloud and GitHub terms of service for your own accounts.
 
