@@ -14,6 +14,10 @@
 > `OCI_IMAGE_OCID`, `OCI_AVAILABILITY_DOMAINS` (comma-separated AD names),
 > `SMTP_USER`, `SMTP_PASS`, and `EMAIL_TO`.
 >
+> `oci-sniper.workflow.yml` is the workflow content to copy to
+> `.github/workflows/oci-sniper.yml`; `secrets.dummy.env` lists every secret
+> name with dummy values to override in GitHub Actions secrets.
+>
 > **Run only one hunter at a time.** Disable the laptop/Lambda hunter before
 > enabling this workflow, because Oracle's rate limit is shared by the whole
 > tenancy and two hunters can also race to create duplicate instances.
