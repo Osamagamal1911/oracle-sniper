@@ -12,8 +12,11 @@ on:
   # The hourly cron is only a backup trigger in case the chain ever breaks.
   # Runs queue behind the running hunt (concurrency group,
   # cancel-in-progress: false): one running, one waiting.
-  # To stop the hunt: disable this workflow in the Actions tab, or cancel
-  # the running run (a manual cancel does not re-dispatch).
+  # To stop the hunt completely: (1) disable the workflow in the Actions
+  # tab first, so no new runs can be queued, then (2) cancel every running
+  # and waiting run of "OCI A1 Sniper". Cancelling only the running run is
+  # not enough, because a waiting run would start next. (A cancelled run
+  # does not dispatch a new one by itself.)
   schedule:
     - cron: "7 * * * *"
   workflow_dispatch:
@@ -80,8 +83,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${{ steps.snipe.outcome }}" = "failure" ]; then
-            echo "Snipe step failed; waiting 600s before dispatching the next run."
+          if [ "${{ steps.snipe.outcome }}" != "success" ]; then
+            echo "Snipe step did not succeed (outcome: ${{ steps.snipe.outcome }}); waiting 600s before dispatching the next run."
             sleep 600
           fi
           gh workflow run oci-sniper.yml --repo "${{ github.repository }}"
