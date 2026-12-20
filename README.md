@@ -1,9 +1,8 @@
 # OCI Free ARM Instance Sniper
 
 > **Frankfurt fork prepared for Osama:** rotates through all three
-> `eu-frankfurt-1` availability domains (one AD per minute), alternates
-> **2 OCPU / 12 GB** and **1 OCPU / 6 GB** (the smaller size may fit first;
-> resize it up later in the OCI console), uses a **100 GB** boot volume, and
+> `eu-frankfurt-1` availability domains (one AD per minute), requests only
+> **2 OCPU / 12 GB** (no smaller fallback), uses a **100 GB** boot volume, and
 > names the instance `catcher`. Each run hunts for **350 minutes** (GitHub's
 > job cap is 6 hours), so the schedule only has to fire occasionally; the
 > next scheduled run queues behind a running one and starts when it ends.
@@ -47,7 +46,7 @@ details. After success the workflow **disables itself**.
 
 1. Checks whether an instance with the same name already exists (if so, it stops).
 2. Auto-detects all availability domains, a public subnet and the latest Ubuntu 24.04 ARM image.
-3. Rotates one availability domain per attempt, alternating `2 OCPU/12 GB` and `1 OCPU/6 GB`.
+3. Rotates one availability domain per attempt and tries `2 OCPU/12 GB` only.
 4. On "out of capacity" it waits 60 s and retries; on `429 TooManyRequests` it backs off 3x longer.
 5. On success it waits until the instance is `RUNNING`, sends the public IP and OCID **by email
    only**, and disables the workflow.

@@ -120,10 +120,9 @@ AVAILABILITY_DOMAIN = env("OCI_AVAILABILITY_DOMAIN")  # legacy single-AD overrid
 AVAILABILITY_DOMAINS = env("OCI_AVAILABILITY_DOMAINS")  # comma-separated; auto-detected if empty
 
 SHAPE = env("SHAPE", "VM.Standard.A1.Flex")
-# Alternated one size per attempt (biggest first): 2/12, then 1/6, then 2/12...
-# A smaller size may fit when the full free size has no capacity; it can be
-# resized up to 2 OCPU / 12 GB later from the OCI console.
-SHAPE_CONFIGS = parse_shapes(env("SHAPE_CONFIGS", "2:12,1:6"))
+# Only the full free size is requested (owner's choice: no 1 OCPU / 6 GB
+# fallback). The size rotation below still works if more sizes are configured.
+SHAPE_CONFIGS = parse_shapes(env("SHAPE_CONFIGS", "2:12"))
 # Fixed shapes (e.g. VM.Standard.E2.1.Micro) take no size; try them once per attempt.
 IS_FLEX = SHAPE.endswith(".Flex")
 if not IS_FLEX:
@@ -433,8 +432,6 @@ def run():
             f"OCID:      {inst.id}\n\n"
             f"Connect:   ssh -i <your-private-key> ubuntu@{ip_text}\n"
             f"(Oracle Linux images use the user 'opc' instead of 'ubuntu'.)\n"
-            f"If this is the 1 OCPU / 6 GB size, resize it up to "
-            f"2 OCPU / 12 GB later in the OCI console when capacity allows.\n\n"
             f"The GitHub workflow will now disable itself.\n",
         )
         set_github_output("done", "true")
