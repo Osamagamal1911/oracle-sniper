@@ -6,10 +6,12 @@ name: OCI A1 Sniper
 #  - the script redacts OCIDs / IPs / emails from everything it prints
 
 on:
-  # Hunting is ENABLED: runs at :07/:22/:37/:52 each hour. To pause, comment out
-  # the two schedule lines below (or disable the workflow in the Actions tab).
+  # Hunting is ENABLED: runs at :07/:22/:37/:52 each hour. Each run hunts
+  # for up to 350 minutes; schedule slots queue behind a running hunt.
+  # To pause, comment out the two schedule lines below (or disable the
+  # workflow in the Actions tab).
   schedule:
-  - cron: "7,22,37,52 * * * *"
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -23,7 +25,7 @@ concurrency:
 jobs:
   snipe:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v7
         with:
@@ -54,13 +56,15 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           # --- optional tuning (not secret, visible in logs) ---
           OCI_REGION: eu-frankfurt-1
           SHAPE: VM.Standard.A1.Flex
-          SHAPE_CONFIGS: "2:12"
+          SHAPE_CONFIGS: "2:12,1:6"
           BOOT_VOLUME_GB: "100"
           DISPLAY_NAME: catcher
-          RUN_MINUTES: "25"
+          RUN_MINUTES: "350"
           RETRY_INTERVAL_SECONDS: "60"
         run: python oracle_sniper.py
 
