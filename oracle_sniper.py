@@ -132,7 +132,9 @@ DISPLAY_NAME = env("DISPLAY_NAME", "catcher")
 OS_NAME = env("OS_NAME", "Canonical Ubuntu")
 OS_VERSION = env("OS_VERSION", "24.04")
 
-RETRY_INTERVAL = int(env("RETRY_INTERVAL_SECONDS", "60"))
+# Seconds between attempt STARTS (not sleep-after-response), so the hunt
+# probes on an exact cadence and the API call time counts inside the period.
+RETRY_INTERVAL = int(env("RETRY_INTERVAL_SECONDS", "40"))
 # Oracle's rate limit is shared by the whole tenancy, so every extra API
 # call competes with the launch attempts themselves. The existing-instance
 # check therefore runs only every N attempts (plus immediately after any
@@ -401,11 +403,25 @@ def run():
     probe = 0
     force_existing_check = False
     limit_sizes = set()
+
+    def wait_period(cycle_started, period):
+        """Sleep until cycle_started + period; False if that passes deadline."""
+        remaining = cycle_started + period - time.monotonic()
+        if remaining > 0:
+            if time.time() + remaining > deadline:
+                return False
+            time.sleep(remaining)
+        return True
+
+    def finish_no_capacity():
+        log(f"No capacity this run ({attempt} attempt(s)). Next scheduled run will retry.")
+        send_telegram(summary_text("🏁 Run finished without catching an instance. The next queued run will keep hunting."))
+
     while True:
         if attempt and time.time() >= deadline:
-            log(f"No capacity this run ({attempt} attempt(s)). Next scheduled run will retry.")
-            send_telegram(summary_text("🏁 Run finished without catching an instance. The next queued run will keep hunting."))
+            finish_no_capacity()
             return
+        cycle_started = time.monotonic()
         attempt += 1
         STATS['attempts'] = attempt
         # A launch whose response was lost (network error / 5xx) may still
@@ -425,7 +441,7 @@ def run():
         ad = ad_for_attempt(ads, probe + 1)
         ocpus, mem = SHAPE_CONFIGS[probe % len(SHAPE_CONFIGS)]
         size = f"{ocpus:g} OCPU/{mem:g} GB" if IS_FLEX else "fixed size"
-        wait = RETRY_INTERVAL
+        period = RETRY_INTERVAL
         details = oci.core.models.LaunchInstanceDetails(
             compartment_id=COMPARTMENT,
             availability_domain=ad,
@@ -457,7 +473,7 @@ def run():
                 # instead of skipping it in the rotation.
                 log(f"#{attempt} {size} in {ad}: rate limited (429) - "
                     f"backing off, same AD next")
-                wait = RETRY_INTERVAL * 3
+                period = RETRY_INTERVAL * 3
             elif err.status >= 500:
                 STATS["server_errors"] += 1
                 # Transient Oracle-side error (not a capacity message): retry, don't die.
@@ -480,11 +496,9 @@ def run():
                 raise
             if err.status != 429:
                 probe += 1
-            if time.time() + wait > deadline:
-                log(f"No capacity this run ({attempt} attempt(s)). Next scheduled run will retry.")
-                send_telegram(summary_text("🏁 Run finished without catching an instance. The next queued run will keep hunting."))
+            if not wait_period(cycle_started, period):
+                finish_no_capacity()
                 return
-            time.sleep(wait)
             continue
         except oci.exceptions.RequestException as err:
             # Network blip / timeout talking to OCI: retry instead of ending the run.
@@ -494,11 +508,9 @@ def run():
             force_existing_check = True
             probe += 1
             log(f"#{attempt} network error ({type(err).__name__}) - will retry")
-            if time.time() + wait > deadline:
-                log(f"No capacity this run ({attempt} attempt(s)). Next scheduled run will retry.")
-                send_telegram(summary_text("🏁 Run finished without catching an instance. The next queued run will keep hunting."))
+            if not wait_period(cycle_started, period):
+                finish_no_capacity()
                 return
-            time.sleep(wait)
             continue
 
         mask(inst.id)
@@ -507,7 +519,7 @@ def run():
         if state in ("TERMINATED", "TERMINATING"):
             log(f"Instance went to {state} (capacity reclaimed). Retrying.")
             probe += 1
-            time.sleep(RETRY_INTERVAL)
+            wait_period(cycle_started, RETRY_INTERVAL)
             continue
 
         ip = public_ip_of(compute, network, inst.id)
