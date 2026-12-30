@@ -51,7 +51,7 @@ run and then starts the next run itself, retries the launch on an adaptive caden
 ## How it works
 
 1. Checks whether an instance with the same name already exists (if so, it stops). During the
-   hunt this check repeats only every 10 attempts (and immediately after any ambiguous network
+   hunt this check repeats only every 20 attempts (and immediately after any ambiguous network
    or server error), because Oracle's rate limit is shared and every extra call competes with
    the launch attempts.
 2. Auto-detects all availability domains, a public subnet and the latest Ubuntu 24.04 ARM image.

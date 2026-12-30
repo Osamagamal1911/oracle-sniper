@@ -148,7 +148,7 @@ MAX_INTERVAL = float(env("MAX_INTERVAL_SECONDS", "90"))
 # ambiguous outcome - network error, 5xx, reclaimed instance - where a
 # launch might secretly have succeeded). A capacity/429/limit reply is a
 # definite "nothing was created", so it needs no check.
-EXISTING_CHECK_EVERY = max(1, int(env("EXISTING_CHECK_EVERY_ATTEMPTS", "10")))
+EXISTING_CHECK_EVERY = max(1, int(env("EXISTING_CHECK_EVERY_ATTEMPTS", "20")))
 # GitHub-hosted jobs are capped at 6 hours (timeout-minutes: 360). Hunting
 # for 330 min leaves margin for setup, wait_until_running (up to 10 min) and
 # the Telegram/disable steps, so a late success still completes cleanly.
