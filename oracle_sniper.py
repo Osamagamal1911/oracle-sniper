@@ -134,7 +134,14 @@ OS_VERSION = env("OS_VERSION", "24.04")
 
 # Seconds between attempt STARTS (not sleep-after-response), so the hunt
 # probes on an exact cadence and the API call time counts inside the period.
-RETRY_INTERVAL = int(env("RETRY_INTERVAL_SECONDS", "40"))
+# Oracle does not publish the launch rate limit and it can move, so the
+# interval adapts AIMD-style (like TCP congestion control): every accepted
+# attempt (a capacity reply means the request got through) shrinks it by
+# 1%, every 429 grows it by 40% with a cooldown. The hunt therefore
+# rides just under the real limit instead of guessing a fixed number.
+RETRY_INTERVAL = float(env("RETRY_INTERVAL_SECONDS", "40"))
+MIN_INTERVAL = float(env("MIN_INTERVAL_SECONDS", "20"))
+MAX_INTERVAL = float(env("MAX_INTERVAL_SECONDS", "90"))
 # Oracle's rate limit is shared by the whole tenancy, so every extra API
 # call competes with the launch attempts themselves. The existing-instance
 # check therefore runs only every N attempts (plus immediately after any
@@ -198,7 +205,9 @@ def notify(subject, body):
 
 # Run statistics for the start/finish/success Telegram alerts.
 STATS = {"attempts": 0, "capacity": 0, "rate_limited": 0,
-         "server_errors": 0, "network_errors": 0, "started": None}
+         "server_errors": 0, "network_errors": 0, "started": None,
+         "interval": RETRY_INTERVAL, "interval_min": RETRY_INTERVAL,
+         "interval_max": RETRY_INTERVAL}
 
 
 def cairo_now():
@@ -213,6 +222,8 @@ def summary_text(result):
             f"Rate limit (429): {STATS['rate_limited']}\n"
             f"Oracle server errors: {STATS['server_errors']}\n"
             f"Network errors: {STATS['network_errors']}\n"
+            f"Interval: final {STATS['interval']:.0f}s "
+            f"(min {STATS['interval_min']:.0f}s, max {STATS['interval_max']:.0f}s)\n"
             f"Duration: {mins:.0f} minutes\n"
             f"Time (Cairo): {cairo_now()}")
 
@@ -376,7 +387,9 @@ def run():
     send_telegram(
         "🚀 Oracle hunt run started\n"
         f"Target: {SHAPE} 2 OCPU / 12 GB in {OCI_CONFIG['region']}\n"
-        f"Max duration: {RUN_MINUTES:.0f} minutes, one attempt every {RETRY_INTERVAL} seconds\n"
+        f"Max duration: {RUN_MINUTES:.0f} minutes, adaptive interval "
+        f"starting {RETRY_INTERVAL:.0f}s (floor {MIN_INTERVAL:.0f}s, "
+        f"ceiling {MAX_INTERVAL:.0f}s)\n"
         f"Time (Cairo): {cairo_now()}")
     identity = oci.identity.IdentityClient(OCI_CONFIG)
     compute = oci.core.ComputeClient(OCI_CONFIG)
@@ -403,6 +416,7 @@ def run():
     probe = 0
     force_existing_check = False
     limit_sizes = set()
+    interval = min(MAX_INTERVAL, max(MIN_INTERVAL, RETRY_INTERVAL))
 
     def wait_period(cycle_started, period):
         """Sleep until cycle_started + period; False if that passes deadline."""
@@ -441,7 +455,7 @@ def run():
         ad = ad_for_attempt(ads, probe + 1)
         ocpus, mem = SHAPE_CONFIGS[probe % len(SHAPE_CONFIGS)]
         size = f"{ocpus:g} OCPU/{mem:g} GB" if IS_FLEX else "fixed size"
-        period = RETRY_INTERVAL
+        period = interval
         details = oci.core.models.LaunchInstanceDetails(
             compartment_id=COMPARTMENT,
             availability_domain=ad,
@@ -466,14 +480,20 @@ def run():
         except oci.exceptions.ServiceError as err:
             if is_capacity_error(err):
                 STATS["capacity"] += 1
-                log(f"#{attempt} {size} in {ad}: out of capacity")
+                # Accepted request: probe a little faster next time.
+                interval = max(MIN_INTERVAL, interval * 0.99)
+                period = interval
+                log(f"#{attempt} {size} in {ad}: out of capacity "
+                    f"[interval {interval:.1f}s]")
             elif err.status == 429:
                 STATS["rate_limited"] += 1
                 # The AD was never probed, so keep it for the next attempt
                 # instead of skipping it in the rotation.
+                interval = min(MAX_INTERVAL, interval * 1.4)
+                period = max(45.0, interval)
                 log(f"#{attempt} {size} in {ad}: rate limited (429) - "
-                    f"backing off, same AD next")
-                period = RETRY_INTERVAL * 3
+                    f"backing off {period:.0f}s, same AD next "
+                    f"[interval {interval:.1f}s]")
             elif err.status >= 500:
                 STATS["server_errors"] += 1
                 # Transient Oracle-side error (not a capacity message): retry, don't die.
@@ -496,6 +516,9 @@ def run():
                 raise
             if err.status != 429:
                 probe += 1
+            STATS["interval"] = interval
+            STATS["interval_min"] = min(STATS["interval_min"], interval)
+            STATS["interval_max"] = max(STATS["interval_max"], interval)
             if not wait_period(cycle_started, period):
                 finish_no_capacity()
                 return
@@ -519,7 +542,7 @@ def run():
         if state in ("TERMINATED", "TERMINATING"):
             log(f"Instance went to {state} (capacity reclaimed). Retrying.")
             probe += 1
-            wait_period(cycle_started, RETRY_INTERVAL)
+            wait_period(cycle_started, interval)
             continue
 
         ip = public_ip_of(compute, network, inst.id)
