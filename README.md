@@ -50,10 +50,14 @@ run and then starts the next run itself, retries the launch about once a minute,
 
 ## How it works
 
-1. Checks whether an instance with the same name already exists (if so, it stops).
+1. Checks whether an instance with the same name already exists (if so, it stops). During the
+   hunt this check repeats only every 10 attempts (and immediately after any ambiguous network
+   or server error), because Oracle's rate limit is shared and every extra call competes with
+   the launch attempts.
 2. Auto-detects all availability domains, a public subnet and the latest Ubuntu 24.04 ARM image.
 3. Rotates one availability domain per attempt and tries `2 OCPU/12 GB` only.
-4. On "out of capacity" it waits 60 s and retries; on `429 TooManyRequests` it backs off 3x longer.
+4. On "out of capacity" it waits 60 s and retries; on `429 TooManyRequests` it backs off 3x
+   longer and retries the same availability domain next, since that domain was never probed.
 5. On success it waits until the instance is `RUNNING`, sends the public IP and OCID **by Telegram
    only**, and disables the workflow.
 

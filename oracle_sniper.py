@@ -133,6 +133,13 @@ OS_NAME = env("OS_NAME", "Canonical Ubuntu")
 OS_VERSION = env("OS_VERSION", "24.04")
 
 RETRY_INTERVAL = int(env("RETRY_INTERVAL_SECONDS", "60"))
+# Oracle's rate limit is shared by the whole tenancy, so every extra API
+# call competes with the launch attempts themselves. The existing-instance
+# check therefore runs only every N attempts (plus immediately after any
+# ambiguous outcome - network error, 5xx, reclaimed instance - where a
+# launch might secretly have succeeded). A capacity/429/limit reply is a
+# definite "nothing was created", so it needs no check.
+EXISTING_CHECK_EVERY = max(1, int(env("EXISTING_CHECK_EVERY_ATTEMPTS", "10")))
 # GitHub-hosted jobs are capped at 6 hours (timeout-minutes: 360). Hunting
 # for 330 min leaves margin for setup, wait_until_running (up to 10 min) and
 # the Telegram/disable steps, so a late success still completes cleanly.
@@ -143,6 +150,9 @@ RUN_MINUTES = float(env("RUN_MINUTES", "330"))
 TELEGRAM_BOT_TOKEN = env("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = env("TELEGRAM_CHAT_ID")
 
+# No SDK-level retries anywhere: the SDK default would silently multiply
+# calls on a 429, burning the same rate budget the hunt depends on. This
+# script's own loop is the only retry.
 NO_RETRY = oci.retry.NoneRetryStrategy()
 
 # --------------------------------------------------------------------------- #
@@ -211,7 +221,8 @@ def is_capacity_error(err):
 
 def find_existing_instance(compute):
     instances = oci.pagination.list_call_get_all_results(
-        compute.list_instances, compartment_id=COMPARTMENT, display_name=DISPLAY_NAME
+        compute.list_instances, compartment_id=COMPARTMENT, display_name=DISPLAY_NAME,
+        retry_strategy=NO_RETRY,
     ).data
     for inst in instances:
         if inst.lifecycle_state not in ("TERMINATED", "TERMINATING"):
@@ -247,7 +258,7 @@ def pick_availability_domains(identity):
         ads = [name.strip() for name in configured.split(",") if name.strip()]
     else:
         ads = [ad.name for ad in identity.list_availability_domains(
-            compartment_id=TENANCY
+            compartment_id=TENANCY, retry_strategy=NO_RETRY
         ).data]
     if not ads:
         fail("No availability domains found - check region / credentials.")
@@ -265,7 +276,8 @@ def pick_subnet(network):
     if SUBNET_OCID:
         return SUBNET_OCID
     subnets = oci.pagination.list_call_get_all_results(
-        network.list_subnets, compartment_id=COMPARTMENT, lifecycle_state="AVAILABLE"
+        network.list_subnets, compartment_id=COMPARTMENT, lifecycle_state="AVAILABLE",
+        retry_strategy=NO_RETRY,
     ).data
     public = [s for s in subnets if not s.prohibit_public_ip_on_vnic]
     # A public subnet is only reachable if its route table points at an internet gateway.
@@ -280,7 +292,8 @@ def pick_subnet(network):
 
 def has_internet_route(network, route_table_id):
     try:
-        rules = network.get_route_table(route_table_id).data.route_rules or []
+        rules = network.get_route_table(
+            route_table_id, retry_strategy=NO_RETRY).data.route_rules or []
     except oci.exceptions.ServiceError:
         return False
     return any(r.network_entity_id and r.network_entity_id.startswith("ocid1.internetgateway")
@@ -297,6 +310,7 @@ def pick_image(compute):
         shape=SHAPE,
         sort_by="TIMECREATED",
         sort_order="DESC",
+        retry_strategy=NO_RETRY,
     ).data
     preferred = [i for i in images if "minimal" not in i.display_name.lower()
                  and "gpu" not in i.display_name.lower()]
@@ -308,14 +322,20 @@ def pick_image(compute):
 
 
 def public_ip_of(compute, network, instance_id):
-    atts = compute.list_vnic_attachments(
-        compartment_id=COMPARTMENT, instance_id=instance_id
-    ).data
-    for att in atts:
-        if att.lifecycle_state == "ATTACHED":
-            vnic = network.get_vnic(att.vnic_id).data
-            if vnic.public_ip:
-                return vnic.public_ip
+    # Best effort only: a transient failure here must never hide a created
+    # instance - the success alert goes out with "check the console" instead.
+    try:
+        atts = compute.list_vnic_attachments(
+            compartment_id=COMPARTMENT, instance_id=instance_id,
+            retry_strategy=NO_RETRY,
+        ).data
+        for att in atts:
+            if att.lifecycle_state == "ATTACHED":
+                vnic = network.get_vnic(att.vnic_id, retry_strategy=NO_RETRY).data
+                if vnic.public_ip:
+                    return vnic.public_ip
+    except (oci.exceptions.ServiceError, oci.exceptions.RequestException) as err:
+        log(f"Public IP lookup failed ({type(err).__name__}) - continuing.")
     return None
 
 
@@ -329,7 +349,15 @@ def wait_until_running(compute, instance_id, timeout=600):
     end = time.time() + timeout
     state = None
     while time.time() < end:
-        state = compute.get_instance(instance_id).data.lifecycle_state
+        try:
+            state = compute.get_instance(
+                instance_id, retry_strategy=NO_RETRY).data.lifecycle_state
+        except oci.exceptions.ServiceError as err:
+            if err.status != 429 and err.status < 500:
+                raise
+            log(f"Instance state check failed (HTTP {err.status}) - retrying.")
+        except oci.exceptions.RequestException as err:
+            log(f"Instance state check failed ({type(err).__name__}) - retrying.")
         if state in ("RUNNING", "TERMINATED", "TERMINATING"):
             return state
         time.sleep(10)
@@ -368,6 +396,10 @@ def run():
 
     deadline = time.time() + RUN_MINUTES * 60
     attempt = 0
+    # Rotation index, advanced only by outcomes that actually probed an AD.
+    # A 429 never reached the capacity pool, so it must not skip that AD.
+    probe = 0
+    force_existing_check = False
     limit_sizes = set()
     while True:
         if attempt and time.time() >= deadline:
@@ -376,17 +408,22 @@ def run():
             return
         attempt += 1
         STATS['attempts'] = attempt
-        # A launch whose response was lost to a network error may still have
-        # created the instance; never create a second one.
-        if attempt > 1 and find_existing_instance_checked(compute):
-            log("Instance already exists. Nothing to do.")
-            notify("OCI instance already exists",
-                   f"An instance named {DISPLAY_NAME} already exists in "
-                   f"{OCI_CONFIG['region']}. Check the OCI console for its IP.")
-            set_github_output("done", "true")
-            return
-        ad = ad_for_attempt(ads, attempt)
-        ocpus, mem = SHAPE_CONFIGS[(attempt - 1) % len(SHAPE_CONFIGS)]
+        # A launch whose response was lost (network error / 5xx) may still
+        # have created the instance; never create a second one. That check
+        # is forced after such outcomes and otherwise runs only every
+        # EXISTING_CHECK_EVERY attempts, to spare the shared rate budget.
+        if attempt > 1 and (force_existing_check
+                            or (attempt - 1) % EXISTING_CHECK_EVERY == 0):
+            force_existing_check = False
+            if find_existing_instance_checked(compute):
+                log("Instance already exists. Nothing to do.")
+                notify("OCI instance already exists",
+                       f"An instance named {DISPLAY_NAME} already exists in "
+                       f"{OCI_CONFIG['region']}. Check the OCI console for its IP.")
+                set_github_output("done", "true")
+                return
+        ad = ad_for_attempt(ads, probe + 1)
+        ocpus, mem = SHAPE_CONFIGS[probe % len(SHAPE_CONFIGS)]
         size = f"{ocpus:g} OCPU/{mem:g} GB" if IS_FLEX else "fixed size"
         wait = RETRY_INTERVAL
         details = oci.core.models.LaunchInstanceDetails(
@@ -416,11 +453,16 @@ def run():
                 log(f"#{attempt} {size} in {ad}: out of capacity")
             elif err.status == 429:
                 STATS["rate_limited"] += 1
-                log(f"#{attempt} rate limited (429) - backing off")
+                # The AD was never probed, so keep it for the next attempt
+                # instead of skipping it in the rotation.
+                log(f"#{attempt} {size} in {ad}: rate limited (429) - "
+                    f"backing off, same AD next")
                 wait = RETRY_INTERVAL * 3
             elif err.status >= 500:
                 STATS["server_errors"] += 1
                 # Transient Oracle-side error (not a capacity message): retry, don't die.
+                # Ambiguous outcome, so re-check for an existing instance first.
+                force_existing_check = True
                 log(f"#{attempt} {size} in {ad}: Oracle server error ({err.status}) - will retry")
             elif err.code == "LimitExceeded" or "limit" in (err.message or "").lower():
                 # Quota partly used elsewhere? A smaller size may still fit.
@@ -436,6 +478,8 @@ def run():
                     return
             else:
                 raise
+            if err.status != 429:
+                probe += 1
             if time.time() + wait > deadline:
                 log(f"No capacity this run ({attempt} attempt(s)). Next scheduled run will retry.")
                 send_telegram(summary_text("🏁 Run finished without catching an instance. The next queued run will keep hunting."))
@@ -447,6 +491,8 @@ def run():
             # The existing-instance check at the top of the next attempt covers
             # the case where this launch actually went through.
             STATS["network_errors"] += 1
+            force_existing_check = True
+            probe += 1
             log(f"#{attempt} network error ({type(err).__name__}) - will retry")
             if time.time() + wait > deadline:
                 log(f"No capacity this run ({attempt} attempt(s)). Next scheduled run will retry.")
@@ -460,6 +506,7 @@ def run():
         state = wait_until_running(compute, inst.id)
         if state in ("TERMINATED", "TERMINATING"):
             log(f"Instance went to {state} (capacity reclaimed). Retrying.")
+            probe += 1
             time.sleep(RETRY_INTERVAL)
             continue
 
