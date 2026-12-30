@@ -56,11 +56,9 @@ run and then starts the next run itself, retries the launch on an adaptive caden
    the launch attempts.
 2. Auto-detects all availability domains, a public subnet and the latest Ubuntu 24.04 ARM image.
 3. Rotates one availability domain per attempt and tries `2 OCPU/12 GB` only.
-4. The attempt interval adapts to Oracle's unpublished rate limit: it starts at 40 s
-   (exact start-to-start, API call time counts inside the period), shrinks 1% after every
-   accepted attempt down to a 20 s floor, and grows 40% with a cooldown after a
-   `429 TooManyRequests`, retrying the same availability domain next since that domain
-   was never probed. The hunt thus rides just under the real limit.
+4. Attempts run on an exact 30-second start-to-start cadence (API call time counts
+   inside the period). After a `429 TooManyRequests` it cools down 45 s and retries the
+   same availability domain next, since that domain was never probed.
 5. On success it waits until the instance is `RUNNING`, sends the public IP and OCID **by Telegram
    only**, and disables the workflow.
 
