@@ -134,13 +134,13 @@ OS_VERSION = env("OS_VERSION", "24.04")
 
 # Seconds between attempt STARTS (not sleep-after-response), so the hunt
 # probes on an exact cadence and the API call time counts inside the period.
-# Fixed 30s by the owner's choice after measuring the rate-limit boundary
+# Fixed 34s by the owner's choice after measuring the rate-limit boundary
 # (429s appeared at a 28.7s interval; the shared tenancy budget fits about
 # one call per 32s). MIN/MAX clamp the workflow's RETRY_INTERVAL_SECONDS,
 # and a 429 still cools down 45s before retrying the same AD.
-RETRY_INTERVAL = float(env("RETRY_INTERVAL_SECONDS", "30"))
-MIN_INTERVAL = float(env("MIN_INTERVAL_SECONDS", "30"))
-MAX_INTERVAL = float(env("MAX_INTERVAL_SECONDS", "30"))
+RETRY_INTERVAL = float(env("RETRY_INTERVAL_SECONDS", "34"))
+MIN_INTERVAL = float(env("MIN_INTERVAL_SECONDS", "34"))
+MAX_INTERVAL = float(env("MAX_INTERVAL_SECONDS", "34"))
 # Oracle's rate limit is shared by the whole tenancy, so every extra API
 # call competes with the launch attempts themselves. The existing-instance
 # check therefore runs only every N attempts (plus immediately after any
